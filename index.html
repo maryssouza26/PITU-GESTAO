@@ -432,6 +432,7 @@
                         <div class="flex flex-wrap gap-3 items-center justify-between">
                             <div class="flex-1 flex gap-2 min-w-[280px]">
                                 <input type="text" id="filtro-prod-busca" oninput="renderizarTabelaProdutos()" placeholder="Buscar por nome, marca ou código..." class="flex-1 px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:ring-2 focus:ring-rose-600 focus:outline-none">
+                                  <select id="filtro-prod-status" onchange="renderizarTabelaProdutos()" class="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm"><option value="todos">Todos os status</option><option value="ativos">Ativos</option><option value="inativos">Inativos</option></select>
                                 <select id="filtro-prod-cat" onchange="renderizarTabelaProdutos()" class="px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:ring-2 focus:ring-rose-600 focus:outline-none">
                                     <option value="">Todas as Categorias</option>
                                 </select>
@@ -3583,7 +3584,7 @@ Serviço: ${nomesFinal}`);
 
             itensPedidoAtual = [];
 
-            db.produtos.forEach(p => {
+            db.produtos.filter(p => p.ativo !== false).forEach(p => {
                 const qtdVendida = vendasNoPeriodoMap[p.id] || 0;
                 const mediaDiaria = qtdVendida / diasAnalise;
                 const estoqueAtual = Number(p.estoque || 0);
@@ -4511,7 +4512,7 @@ Por favor, confirmar disponibilidade e prazo de entrega. Obrigado!`;
             const termo = document.getElementById('pdv-busca').value.toLowerCase();
             const grid = document.getElementById('pdv-grid-produtos');
             grid.innerHTML = '';
-            const filtrados = db.produtos.filter(p => p.nome.toLowerCase().includes(termo) || p.codigo.toLowerCase().includes(termo) || (p.barras && p.barras.includes(termo)));
+            const filtrados = db.produtos.filter(p => p.ativo !== false && (p.nome.toLowerCase().includes(termo) || p.codigo.toLowerCase().includes(termo) || (p.barras && p.barras.includes(termo))));
 
             if(filtrados.length === 0) {
                 grid.innerHTML = `<p class="col-span-full text-center text-slate-400 py-8 text-sm">Nenhum produto encontrado nesta unidade.</p>`;
@@ -4557,7 +4558,7 @@ Por favor, confirmar disponibilidade e prazo de entrega. Obrigado!`;
                 event.preventDefault();
                 const termo = document.getElementById('pdv-busca').value.trim();
                 if (!termo) return;
-                const prod = db.produtos.find(p => p.barras === termo || p.codigo.toLowerCase() === termo.toLowerCase());
+                const prod = db.produtos.find(p => p.ativo !== false && (p.barras === termo || p.codigo.toLowerCase() === termo.toLowerCase()));
                 if (prod) {
                     iniciarAdicaoCarrinho(prod.id);
                     document.getElementById('pdv-busca').value = '';
@@ -4697,6 +4698,7 @@ Por favor, confirmar disponibilidade e prazo de entrega. Obrigado!`;
             }
             const prod = indiceProduto !== null ? db.produtos[indiceProduto] : db.produtos.find(p => p.id === produtoId);
             if(!prod) return;
+            if(prod.ativo === false) { alert('Produto inativo. Reative na aba Produtos antes de vender.'); return; }
             if(prod.vendeGranel && prod.pesoSaco > 0 && prod.preco > 0 && prod.precoKg > 0) {
                 produtoEscolhaAtual = prod;
                 document.getElementById('escolha-nome-produto').textContent = prod.nome;
@@ -5231,7 +5233,7 @@ Por favor, confirmar disponibilidade e prazo de entrega. Obrigado!`;
                 if (indices.length !== 1) { alert('Cadastro ambíguo. Reabra o produto pela lista.'); return; }
                 const idx=indices[0]; db.produtos[idx]={...db.produtos[idx],...obj};
             } else {
-                db.produtos.push({ id: Date.now() + Math.random(), ...obj });
+                db.produtos.push({ id: Date.now() + Math.random(), ativo: true, ...obj });
             }
             indiceProdutoEmEdicao=null;
 
@@ -5261,22 +5263,31 @@ Por favor, confirmar disponibilidade e prazo de entrega. Obrigado!`;
             salvarDadosStorage(); fecharModalProduto(); renderizarTabelaProdutos(); renderizarCatalogoPDV(); atualizarResumoEstoque();
         }
 
+        function alternarStatusProduto(indice) {
+            const p = db.produtos[indice]; if (!p) return;
+            const ativar = p.ativo === false;
+            if (!confirm((ativar ? 'Reativar' : 'Inativar') + ' o produto "' + p.nome + '"? O cadastro, estoque e histórico serão preservados.')) return;
+            p.ativo = ativar;
+            salvarDadosStorage(); renderizarTabelaProdutos(); renderizarCatalogoPDV(); atualizarResumoEstoque();
+        }
         function renderizarTabelaProdutos() {
             const termo = document.getElementById('filtro-prod-busca').value.toLowerCase();
             const cat = document.getElementById('filtro-prod-cat').value;
             const corpo = document.getElementById('tabela-produtos-corpo');
-            const filtrados = db.produtos.filter(p => (p.nome.toLowerCase().includes(termo) || (p.marca && p.marca.toLowerCase().includes(termo))) && (!cat || p.categoria === cat));
+            const status = document.getElementById('filtro-prod-status').value;
+            const filtrados = db.produtos.filter(p => (p.nome.toLowerCase().includes(termo) || (p.marca && p.marca.toLowerCase().includes(termo))) && (!cat || p.categoria === cat) && (status === 'todos' || (status === 'ativos' ? p.ativo !== false : p.ativo === false)));
             corpo.innerHTML = filtrados.length === 0 ? `<tr><td colspan="8" class="p-6 text-center text-slate-400">Nenhum produto cadastrado nesta unidade.</td></tr>` :
                 filtrados.map(p => `
-                    <tr class="hover:bg-slate-50 border-b border-slate-100">
+                    <tr class="hover:bg-slate-50 border-b border-slate-100 ${p.ativo === false ? 'opacity-70 bg-slate-100' : ''}">
                         <td class="p-4 text-center"><input type="checkbox" value="${p.id}" onchange="toggleProdutoSelecionado(${p.id}, this)" class="produto-checkbox w-4 h-4"></td>
                         <td class="p-4 font-mono text-xs">${p.codigo}</td>
-                        <td class="p-4 font-bold">${p.nome}<span class="block text-xs font-normal text-slate-500">${p.marca || ''}</span></td>
+                        <td class="p-4 font-bold">${p.nome}<span class="block text-xs font-normal text-slate-500">${p.marca || ''}</span><span class="text-xs font-bold ${p.ativo === false ? 'text-rose-700' : 'text-emerald-700'}">${p.ativo === false ? 'Inativo' : 'Ativo'}</span></td>
                         <td class="p-4"><span class="text-xs px-2 py-1 bg-slate-100 rounded-lg">${p.categoria}</span></td>
                         <td class="p-4">R$ ${Number(p.custo).toFixed(2)}</td>
                         <td class="p-4 font-black text-rose-800">R$ ${Number(p.preco).toFixed(2)} ${p.vendeGranel ? `<span class="block text-xs text-amber-700">KG: R$ ${Number(p.precoKg).toFixed(2)}</span>` : p.vendeUnidadeFardo ? `<span class="block text-xs text-amber-700">Unid (${p.qtdFardo}un/fardo): R$ ${Number(p.precoUnFardo).toFixed(2)}</span>` : ''}</td>
                         <td class="p-4 font-bold ${p.estoque <= p.minimo ? 'text-rose-600' : ''}">${p.estoque} ${p.vendeGranel ? 'KG' : (p.vendeUnidadeFardo ? 'UN' : p.unidade)}</td>
                         <td class="p-4 text-center space-x-2">
+                            <button type="button" onclick="alternarStatusProduto(${db.produtos.indexOf(p)})" class="text-xs font-bold ${p.ativo === false ? 'text-emerald-700' : 'text-amber-700'}">${p.ativo === false ? 'Reativar' : 'Inativar'}</button>
                             <button onclick="abrirModalProdutoPorIndice(${db.produtos.indexOf(p)})" class="text-blue-600"><i class="fa-solid fa-pen"></i></button>
                             <button onclick="excluirProdutoPorIndice(${db.produtos.indexOf(p)})" class="text-rose-600"><i class="fa-solid fa-trash"></i></button>
                         </td>
