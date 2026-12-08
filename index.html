@@ -61,7 +61,8 @@
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                         <label class="block text-xs font-bold text-amber-300 uppercase mb-1">2. Data Desejada</label>
-                        <input type="date" id="cli-data" onchange="carregarHorariosCliente()" class="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-600 rounded-xl font-bold text-white focus:outline-none focus:border-amber-400">
+                        <select id="cli-datas-disponiveis" onchange="document.getElementById('cli-data').value=this.value; atualizarDisponibilidadeCliente()" class="w-full px-3 py-2 bg-slate-900 border border-slate-600 rounded-xl text-white"></select>
+                            <input type="date" id="cli-data" onchange="atualizarDisponibilidadeCliente()" class="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-600 rounded-xl font-bold text-white focus:outline-none focus:border-amber-400">
                     </div>
                     <div>
                         <label class="block text-xs font-bold text-amber-300 uppercase mb-1">3. Horário Disponível</label>
@@ -110,7 +111,8 @@
                 <button onclick="confirmarAgendamentoCliente()" class="w-full bg-rose-700 hover:bg-rose-600 text-amber-200 font-black py-3.5 rounded-xl shadow-lg transition flex items-center justify-center gap-2 text-base">
                     <i class="fa-solid fa-calendar-check"></i> Confirmar Agendamento
                 </button>
-                <p id="cli-status-nuvem" class="text-[11px] text-center text-slate-400"></p>
+                <p id="cli-aviso-disponibilidade" class="text-xs text-center text-amber-300"></p>
+                    <p id="cli-status-nuvem" class="text-[11px] text-center text-slate-400"></p>
             </div>
         </div>
     </div>
@@ -3057,105 +3059,38 @@
         }
 
         function renderizarGrade24HorasDia() {
-            const tituloEl = document.getElementById('cal-dia-selecionado-titulo');
-            const badgeTotal = document.getElementById('cal-dia-total-badge');
-            const container = document.getElementById('grade-horarios-24h');
-            if (!container) return;
-
-            const dataFmt = calDataSelecionada.split('-').reverse().join('/');
-            if (tituloEl) tituloEl.textContent = `Agenda do Dia ${dataFmt} (01:00 às 24:00)`;
-
-            const agsDoDia = (db.agendamentos || [])
-                .filter(a => a.data === calDataSelecionada && a.status !== 'Cancelado')
-                .sort((a, b) => horaParaMinutos(a.horario) - horaParaMinutos(b.horario));
-
-            const proxMin = calcularProximoHorarioLivreMinutos(agsDoDia, 8 * 60);
-            const proxHint = document.getElementById('cal-proximo-livre-hint');
-            if (proxHint) proxHint.textContent = `Próximo horário livre disponível: ${minutosParaHoraStr(proxMin)} (clique em qualquer horário para agendar)`;
-            if (badgeTotal) badgeTotal.textContent = `${agsDoDia.length} agendamento(s)`;
-
-            container.innerHTML = HORAS_24.map(hora => {
-                const slotInicioMin = horaParaMinutos(hora);
-                const slotFimMin = slotInicioMin + 60;
-
-                // Agendamentos que INICIAM dentro desta faixa de 1 hora
-                const iniciandoAqui = agsDoDia.filter(ag => {
-                    const iniMin = horaParaMinutos(ag.horario);
-                    return iniMin >= slotInicioMin && iniMin < slotFimMin;
-                });
-
-                // Agendamentos que já começaram ANTES desta hora e CONTINUAM ocupando este horário
-                const continuandoAqui = agsDoDia.filter(ag => {
-                    const iniMin = horaParaMinutos(ag.horario);
-                    const fimMin = iniMin + getDuracaoMinutosAgendamento(ag);
-                    return iniMin < slotInicioMin && fimMin > slotInicioMin;
-                });
-
-                if (iniciandoAqui.length === 0 && continuandoAqui.length === 0) {
-                    return `
-                        <div onclick="abrirModalNovoAgendamento('${calDataSelecionada}', '${hora}')" class="flex items-center justify-between px-4 py-2.5 bg-white hover:bg-rose-50/70 cursor-pointer transition group">
-                            <div class="flex items-center gap-3">
-                                <span class="font-mono text-xs font-black text-slate-500 group-hover:text-rose-800 w-12">${hora}</span>
-                                <span class="text-xs text-slate-400 group-hover:text-rose-700 font-medium">Horário livre — clique para agendar</span>
-                            </div>
-                            <span class="text-[11px] font-bold text-rose-700 opacity-0 group-hover:opacity-100 transition bg-rose-100 px-2.5 py-0.5 rounded-lg">
-                                + Agendar
-                            </span>
-                        </div>
-                    `;
-                }
-
-                let blocosHtml = '';
-
-                // Bloco principal agrupado onde o agendamento começa
-                iniciandoAqui.forEach(ag => {
-                    const durMin = getDuracaoMinutosAgendamento(ag);
-                    const fimStr = minutosParaHoraStr(horaParaMinutos(ag.horario) + durMin);
-                    blocosHtml += `
-                        <div class="flex-1 flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl border-2 ${ag.status === 'Concluído' ? 'bg-amber-50/70 border-amber-400' : 'bg-rose-50 border-rose-400'} shadow-xs">
-                            <div class="space-y-0.5">
-                                <div class="flex items-center gap-2 flex-wrap">
-                                    <span class="w-2.5 h-2.5 rounded-full ${ag.status === 'Concluído' ? 'bg-amber-500' : 'bg-rose-700'}"></span>
-                                    <strong class="text-xs text-slate-900">${ag.horario} às ${fimStr} (${formatarDuracaoLegivel(durMin)}) • 🐾 ${ag.pet}</strong>
-                                    <span class="text-[11px] text-slate-600">(Tutor: ${ag.tutor} ${ag.telefone ? '• ' + ag.telefone : ''})</span>
-                                </div>
-                                <p class="text-xs font-bold text-rose-900 pl-4">
-                                    ${ag.servicoNome} — <span class="text-slate-900">R$ ${Number(ag.valor).toFixed(2)}</span>
-                                </p>
-                                ${ag.obs ? `<p class="text-[11px] text-slate-600 pl-4">Obs: ${ag.obs}</p>` : ''}
-                            </div>
-                            <div class="flex items-center gap-1.5">
-                                ${ag.status !== 'Concluído' ? `<button onclick="event.stopPropagation(); concluirAgendamento(${ag.id})" class="bg-amber-500 hover:bg-amber-400 text-rose-950 font-bold px-2.5 py-1 rounded-lg text-[11px]">Concluir</button>` : '<span class="text-[10px] font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded">Concluído</span>'}
-                                <button onclick="event.stopPropagation(); excluirAgendamento(${ag.id})" class="bg-white border border-rose-200 text-rose-600 hover:bg-rose-100 font-bold px-2 py-1 rounded-lg text-[11px]" title="Excluir"><i class="fa-solid fa-trash"></i></button>
-                            </div>
-                        </div>
-                    `;
-                });
-
-                // Faixa agrupada de continuação nas horas seguintes ocupadas pelo mesmo atendimento
-                continuandoAqui.forEach(ag => {
-                    const durMin = getDuracaoMinutosAgendamento(ag);
-                    const fimStr = minutosParaHoraStr(horaParaMinutos(ag.horario) + durMin);
-                    blocosHtml += `
-                        <div class="flex items-center justify-between px-3 py-2 rounded-xl border border-dashed ${ag.status === 'Concluído' ? 'bg-amber-50/40 border-amber-300 text-amber-900' : 'bg-rose-50/60 border-rose-300 text-rose-950'} text-xs">
-                            <div class="flex items-center gap-2">
-                                <i class="fa-solid fa-link text-[11px] opacity-75"></i>
-                                <span><strong>${ag.pet}</strong> — atendimento contínuo de <strong>${ag.horario} às ${fimStr}</strong> (${ag.servicoNome})</span>
-                            </div>
-                            <span class="text-[10px] font-bold uppercase opacity-75">Em andamento</span>
-                        </div>
-                    `;
-                });
-
-                return `
-                    <div class="flex items-start gap-3 px-4 py-2.5 bg-rose-50/15">
-                        <span class="font-mono text-xs font-black text-rose-800 w-12 pt-2">${hora}</span>
-                        <div class="flex-1 space-y-1.5">${blocosHtml}</div>
-                    </div>
-                `;
-            }).join('');
+            const container=document.getElementById('grade-horarios-24h'); if(!container)return;
+            const data=calDataSelecionada;
+            const ags=(db.agendamentos||[]).filter(a=>a.data===data && a.status!=='Cancelado').sort((a,b)=>horaParaMinutos(a.horario)-horaParaMinutos(b.horario));
+            document.getElementById('cal-dia-selecionado-titulo').textContent='Agenda do Dia '+data.split('-').reverse().join('/')+' (01:00 às 24:00)';
+            document.getElementById('cal-dia-total-badge').textContent=ags.length+' agendamento(s)';
+            const prox=calcularProximoHorarioLivreMinutos(ags,8*60);
+            document.getElementById('cal-proximo-livre-hint').textContent='Próximo horário livre: '+minutosParaHoraStr(prox);
+            container.innerHTML='';
+            const inicio=60, fim=1440, pxPorMin=0.72;
+            const area=document.createElement('div'); area.className='relative bg-white'; area.style.height=((fim-inicio)*pxPorMin)+'px';
+            for(let min=inicio;min<fim;min+=60){
+                const linha=document.createElement('div'); linha.className='absolute inset-x-0 border-t border-slate-200 text-xs text-slate-500 hover:bg-rose-50 cursor-pointer';
+                linha.style.top=((min-inicio)*pxPorMin)+'px'; linha.style.height=(60*pxPorMin)+'px';
+                linha.innerHTML='<span class="font-mono font-bold pl-2">'+minutosParaHoraStr(min)+'</span>';
+                const horario=minutosParaHoraStr(min); linha.addEventListener('click',()=>abrirModalNovoAgendamento(data,horario)); area.appendChild(linha);
+            }
+            ags.forEach(ag=>{
+                const ini=horaParaMinutos(ag.horario),dur=getDuracaoMinutosAgendamento(ag),end=ini+dur;
+                if(end<=inicio||ini>=fim)return;
+                const bloco=document.createElement('div');
+                bloco.className='absolute rounded-xl border-2 shadow-sm px-3 py-2 overflow-auto text-xs '+(ag.status==='Concluído'?'bg-amber-50 border-amber-400':'bg-rose-50 border-rose-400');
+                bloco.style.left='65px';bloco.style.right='8px';bloco.style.top=((Math.max(ini,inicio)-inicio)*pxPorMin)+'px';
+                bloco.style.height=Math.max(28,(Math.min(end,fim)-Math.max(ini,inicio))*pxPorMin-2)+'px';
+                const titulo=document.createElement('div');titulo.className='font-black text-rose-900';titulo.textContent=ag.horario+' às '+minutosParaHoraStr(end)+' • '+(ag.pet||'Cliente')+' • '+formatarDuracaoLegivel(dur);
+                const desc=document.createElement('div');desc.textContent=(ag.servicoNome||'')+' • R$ '+Number(ag.valor||0).toFixed(2)+' • Tutor: '+(ag.tutor||'');
+                const acoes=document.createElement('div');acoes.className='flex gap-2 mt-1';
+                if(ag.status!=='Concluído'){const btn=document.createElement('button');btn.type='button';btn.className='font-bold text-amber-900 underline';btn.textContent='Concluir';btn.onclick=()=>concluirAgendamento(ag.id);acoes.appendChild(btn);}
+                const excluir=document.createElement('button');excluir.type='button';excluir.className='font-bold text-rose-700 underline';excluir.textContent='Excluir';excluir.onclick=()=>excluirAgendamento(ag.id);acoes.appendChild(excluir);
+                bloco.append(titulo,desc,acoes);area.appendChild(bloco);
+            });
+            container.appendChild(area);
         }
-
         function renderizarAgendas() {
             if (!calDataSelecionada) calDataSelecionada = getHojeISO();
 
@@ -3450,33 +3385,58 @@
             carregarHorariosCliente();
         }
 
-        function carregarHorariosCliente() {
-            const uid = document.getElementById('cli-select-unidade').value;
-            const dataSel = document.getElementById('cli-data').value;
-            const uData = garantirUnidadeInicializada(uid);
-
-            const agsDia = (uData.agendamentos || []).filter(a => a.data === dataSel && a.status !== 'Cancelado');
-            const livres = (uData.agendaHorarios || []).filter(h => {
-                const slotIniMin = horaParaMinutos(h);
-                const slotFimMin = slotIniMin + 60;
-                return !agsDia.some(ag => {
-                    const iniMin = horaParaMinutos(ag.horario);
-                    const fimMin = iniMin + getDuracaoMinutosAgendamento(ag);
-                    return iniMin < slotFimMin && fimMin > slotIniMin;
-                });
+        function duracaoEscolhidaCliente(uData) {
+            const principal=Number(document.getElementById('cli-servico').value);
+            const ids=[principal,...Array.from(document.querySelectorAll('#cli-lista-extras input:checked')).map(x=>Number(x.value))];
+            return ids.reduce((acc,id)=>{const srv=(uData.agendaServicos||[]).find(s=>Number(s.id)===id);return acc+(srv?getDuracaoMinutosServico(srv):0);},0);
+        }
+        function horariosValidosCliente(uData,data,duracao) {
+            if(!data || data<getHojeISO() || duracao<=0)return [];
+            const ags=(uData.agendamentos||[]).filter(a=>a.data===data&&a.status!=='Cancelado');
+            const horas=[...(uData.agendaHorarios||[])].sort((a,b)=>horaParaMinutos(a)-horaParaMinutos(b));
+            const fimFuncionamento=horas.length?Math.min(1440,horaParaMinutos(horas[horas.length-1])+60):0;
+            return horas.filter(h=>{
+                const ini=horaParaMinutos(h),fim=ini+duracao;
+                if(fim>fimFuncionamento)return false;
+                if(data===getHojeISO()) {
+                    const agora=new Intl.DateTimeFormat('en-GB',{timeZone:'America/Sao_Paulo',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date());
+                    if(ini<=horaParaMinutos(agora))return false;
+                }
+                return !ags.some(a=>{const ai=horaParaMinutos(a.horario);return ini<ai+getDuracaoMinutosAgendamento(a)&&fim>ai;});
             });
-
-            const selHor = document.getElementById('cli-horario');
-            if (livres.length === 0) {
-                selHor.innerHTML = '<option value="">Sem horários livres nesta data</option>';
-            } else {
-                selHor.innerHTML = livres.map(h => `<option value="${h}">${h} (Disponível)</option>`).join('');
+        }
+        function atualizarDisponibilidadeCliente() {
+            const uid=document.getElementById('cli-select-unidade').value,uData=garantirUnidadeInicializada(uid);
+            const dataEl=document.getElementById('cli-data'),horEl=document.getElementById('cli-horario');
+            const dur=duracaoEscolhidaCliente(uData), hoje=getHojeISO();
+            dataEl.min=hoje;
+            const datas=[];
+            const base=new Date(hoje+'T12:00:00');
+            for(let i=0;i<90;i++){
+                const d=new Date(base);d.setDate(base.getDate()+i);
+                const iso=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+                if(horariosValidosCliente(uData,iso,dur).length)datas.push(iso);
             }
-
-            const selSrv = document.getElementById('cli-servico');
-            selSrv.innerHTML = (uData.agendaServicos || []).map(s => `<option value="${s.id}">${s.nome} (${formatarDuracaoLegivel(getDuracaoMinutosServico(s))}) — R$ ${Number(s.preco).toFixed(2)}${s.obs ? ' • ' + s.obs : ''}</option>`).join('');
-            renderizarExtrasCliente(uData);
-            atualizarResumoClienteAgenda(uData);
+            const lista=document.getElementById('cli-datas-disponiveis');
+            lista.innerHTML='';
+            const anterior=dataEl.value;
+            if(!datas.includes(anterior))dataEl.value=datas[0]||'';
+            datas.forEach(iso=>{
+                const opt=document.createElement('option');opt.value=iso;opt.textContent=iso.split('-').reverse().join('/');lista.appendChild(opt);
+            });
+            lista.value=dataEl.value;
+            const livres=horariosValidosCliente(uData,dataEl.value,dur);
+            horEl.innerHTML=livres.length?livres.map(h=>'<option value="'+h+'">'+h+' (Disponível)</option>').join(''):'<option value="">Sem horários disponíveis</option>';
+            document.getElementById('cli-aviso-disponibilidade').textContent=datas.length?'Datas disponíveis nos próximos 90 dias: '+datas.length:'Nenhuma data disponível para a duração selecionada.';
+        }
+        function carregarHorariosCliente() {
+            const uid=document.getElementById('cli-select-unidade').value;
+            const uData=garantirUnidadeInicializada(uid);
+            const selSrv=document.getElementById('cli-servico');
+            const anterior=selSrv.value;
+            selSrv.innerHTML=(uData.agendaServicos||[]).map(s=>'<option value="'+s.id+'">'+s.nome+' ('+formatarDuracaoLegivel(getDuracaoMinutosServico(s))+') — R$ '+Number(s.preco).toFixed(2)+'</option>').join('');
+            if([...selSrv.options].some(o=>o.value===anterior))selSrv.value=anterior;
+            renderizarExtrasCliente(uData);atualizarResumoClienteAgenda(uData);
         }
 
         function renderizarExtrasCliente(uData) {
@@ -3528,6 +3488,7 @@
             const elTot = document.getElementById('cli-resumo-total');
             if (elDur) elDur.textContent = `Duração total: ${formatarDuracaoLegivel(finalMin)}`;
             if (elTot) elTot.textContent = `Total: R$ ${totalValor.toFixed(2)}`;
+            atualizarDisponibilidadeCliente();
         }
 
         async function confirmarAgendamentoCliente() {
@@ -3560,6 +3521,10 @@
             const minFinal = selecionados.reduce((acc, s) => acc + getDuracaoMinutosServico(s), 0);
             const finalMinutos = selecionados.length > 0 ? minFinal : 60;
 
+            if (!horariosValidosCliente(uData,data,finalMinutos).includes(horario)) {
+                alert('Este horário não está mais disponível para a duração escolhida. Selecione outro.');
+                atualizarDisponibilidadeCliente(); return;
+            }
             uData.agendamentos.push({
                 id: Date.now(),
                 data,
@@ -3594,7 +3559,7 @@
 
 Pet: ${pet}
 Data: ${data.split('-').reverse().join('/')} às ${horario}
-Serviço: ${srv ? srv.nome : ''}`);
+Serviço: ${nomesFinal}`);
             carregarHorariosCliente();
             document.getElementById('cli-pet').value = '';
             document.getElementById('cli-obs').value = '';
@@ -5053,6 +5018,27 @@ Por favor, confirmar disponibilidade e prazo de entrega. Obrigado!`;
             }
         }
 
+        let indiceProdutoEmEdicao = null;
+        function abrirModalProdutoPorIndice(indice) {
+            if (!Number.isInteger(indice) || !db.produtos[indice]) return;
+            indiceProdutoEmEdicao = indice;
+            abrirModalProduto(null);
+            const p = db.produtos[indice];
+            document.getElementById('prod-edit-id').value = String(p.id);
+            document.getElementById('modal-prod-titulo').textContent = 'Editar Produto';
+            for (const [campo, valor] of Object.entries({codigo:p.codigo,barras:p.barras,nome:p.nome,categoria:p.categoria,custo:p.custo,margem:p.margem,preco:p.preco,unidade:p.unidade,estoque:p.estoque,minimo:p.minimo,pesoSaco:p.pesoSaco,margemKg:p.margemKg,precoKg:p.precoKg,qtdFardo:p.qtdFardo,margemUnFardo:p.margemUnFardo,precoUnFardo:p.precoUnFardo})) {
+                const el=document.getElementById('prod-'+campo.replace(/[A-Z]/g,m=>'-'+m.toLowerCase())); if(el) el.value=valor ?? '';
+            }
+            popularSelectFornecedorProduto(p.marca || '');
+            document.getElementById('prod-vende-granel').checked=!!p.vendeGranel;
+            document.getElementById('prod-vende-unidade-fardo').checked=!!p.vendeUnidadeFardo;
+            document.getElementById('box-campos-granel').classList.toggle('hidden',!p.vendeGranel);
+            document.getElementById('box-campos-fardo').classList.toggle('hidden',!p.vendeUnidadeFardo);
+        }
+        function excluirProdutoPorIndice(indice) {
+            if (!db.produtos[indice] || !confirm('Excluir este produto?')) return;
+            db.produtos.splice(indice,1); salvarDadosStorage(); renderizarTabelaProdutos(); renderizarCatalogoPDV(); atualizarResumoEstoque();
+        }
         function abrirModalProduto(id = null) {
             document.getElementById('prod-edit-id').value = '';
             document.getElementById('prod-codigo').value = 'PITU-' + Math.floor(1000 + Math.random() * 9000);
@@ -5109,7 +5095,7 @@ Por favor, confirmar disponibilidade e prazo de entrega. Obrigado!`;
             }
             document.getElementById('modal-produto').classList.remove('hidden');
         }
-        function fecharModalProduto() { document.getElementById('modal-produto').classList.add('hidden'); }
+        function fecharModalProduto() { indiceProdutoEmEdicao=null; document.getElementById('modal-produto').classList.add('hidden'); }
 
         let previaBoletosProduto = [];
         let valorBoletoManualProduto = false;
@@ -5229,12 +5215,17 @@ Por favor, confirmar disponibilidade e prazo de entrega. Obrigado!`;
                 minimo: parseFloat(document.getElementById('prod-minimo').value) || 5
             };
             if(!obj.nome) return;
-            if(id) {
-                const idx = db.produtos.findIndex(p => p.id == id);
-                if(idx !== -1) db.produtos[idx] = { ...db.produtos[idx], ...obj };
+            if (indiceProdutoEmEdicao !== null && db.produtos[indiceProdutoEmEdicao]) {
+                const idx = indiceProdutoEmEdicao;
+                db.produtos[idx] = { ...db.produtos[idx], ...obj };
+            } else if (id) {
+                const indices=db.produtos.map((p,i)=>String(p.id)===String(id)?i:-1).filter(i=>i>=0);
+                if (indices.length !== 1) { alert('Cadastro ambíguo. Reabra o produto pela lista.'); return; }
+                const idx=indices[0]; db.produtos[idx]={...db.produtos[idx],...obj};
             } else {
-                db.produtos.push({ id: Date.now(), ...obj });
+                db.produtos.push({ id: Date.now() + Math.random(), ...obj });
             }
+            indiceProdutoEmEdicao=null;
 
             if (document.getElementById('prod-gerar-boletos') && document.getElementById('prod-gerar-boletos').checked) {
                 if (!Array.isArray(db.boletos)) db.boletos = [];
@@ -5278,8 +5269,8 @@ Por favor, confirmar disponibilidade e prazo de entrega. Obrigado!`;
                         <td class="p-4 font-black text-rose-800">R$ ${Number(p.preco).toFixed(2)} ${p.vendeGranel ? `<span class="block text-xs text-amber-700">KG: R$ ${Number(p.precoKg).toFixed(2)}</span>` : p.vendeUnidadeFardo ? `<span class="block text-xs text-amber-700">Unid (${p.qtdFardo}un/fardo): R$ ${Number(p.precoUnFardo).toFixed(2)}</span>` : ''}</td>
                         <td class="p-4 font-bold ${p.estoque <= p.minimo ? 'text-rose-600' : ''}">${p.estoque} ${p.vendeGranel ? 'KG' : (p.vendeUnidadeFardo ? 'UN' : p.unidade)}</td>
                         <td class="p-4 text-center space-x-2">
-                            <button onclick="abrirModalProduto(${p.id})" class="text-blue-600"><i class="fa-solid fa-pen"></i></button>
-                            <button onclick="if(confirm('Excluir?')){db.produtos=db.produtos.filter(x=>x.id!==${p.id});salvarDadosStorage();renderizarTabelaProdutos();renderizarCatalogoPDV();}" class="text-rose-600"><i class="fa-solid fa-trash"></i></button>
+                            <button onclick="abrirModalProdutoPorIndice(${db.produtos.indexOf(p)})" class="text-blue-600"><i class="fa-solid fa-pen"></i></button>
+                            <button onclick="excluirProdutoPorIndice(${db.produtos.indexOf(p)})" class="text-rose-600"><i class="fa-solid fa-trash"></i></button>
                         </td>
                     </tr>
                 `).join('');
