@@ -4521,7 +4521,7 @@ Por favor, confirmar disponibilidade e prazo de entrega. Obrigado!`;
             filtrados.forEach(p => {
                 const card = document.createElement('div');
                 card.className = "bg-slate-50 hover:bg-rose-50/50 border border-slate-200 hover:border-rose-300 p-3.5 rounded-2xl cursor-pointer transition flex flex-col justify-between shadow-sm";
-                card.onclick = () => iniciarAdicaoCarrinho(p.id);
+                card.onclick = () => iniciarAdicaoCarrinhoPorIndice(db.produtos.indexOf(p));
                 let precoDisplay = `<span class="text-rose-800 font-black text-base">R$ ${Number(p.preco).toFixed(2)}</span>`;
                 let tagModalidade = '';
                 if (p.vendeGranel && p.precoKg > 0) {
@@ -4685,13 +4685,17 @@ Por favor, confirmar disponibilidade e prazo de entrega. Obrigado!`;
             renderizarRelatorios();
         }
 
-        function iniciarAdicaoCarrinho(produtoId) {
+        function iniciarAdicaoCarrinhoPorIndice(indice) {
+            if (!Number.isInteger(indice) || !db.produtos[indice]) return;
+            return iniciarAdicaoCarrinho(db.produtos[indice].id, indice);
+        }
+        function iniciarAdicaoCarrinho(produtoId, indiceProduto = null) {
             const sessao = getSessaoDia(getHojeISO());
             if (!sessao || sessao.status !== 'aberto') {
                 if (confirm('Abra o caixa da unidade antes de vender. Abrir agora?')) abrirModalAbrirCaixa();
                 return;
             }
-            const prod = db.produtos.find(p => p.id === produtoId);
+            const prod = indiceProduto !== null ? db.produtos[indiceProduto] : db.produtos.find(p => p.id === produtoId);
             if(!prod) return;
             if(prod.vendeGranel && prod.pesoSaco > 0 && prod.preco > 0 && prod.precoKg > 0) {
                 produtoEscolhaAtual = prod;
@@ -4740,11 +4744,12 @@ Por favor, confirmar disponibilidade e prazo de entrega. Obrigado!`;
 
         function adicionarUnidadeCarrinho(prod, qtdVenda, precoUnit, nomeExibicao, abatimentoUnit) {
             const totalAbater = qtdVenda * abatimentoUnit;
-            const jaNoCarrinho = carrinho.filter(i => i.produtoId === prod.id).reduce((acc, i) => acc + i.abatimentoEstoque, 0);
-            if(jaNoCarrinho + totalAbater > prod.estoque) { alert('Estoque insuficiente!'); return; }
-            const ex = carrinho.find(i => i.produtoId === prod.id && i.nome === nomeExibicao);
+            const indice = db.produtos.indexOf(prod);
+            const jaNoCarrinho = carrinho.filter(i => i.produtoIndice === indice || (i.produtoIndice == null && i.produtoId === prod.id && i.nome.startsWith(prod.nome + ' ('))).reduce((acc, i) => acc + i.abatimentoEstoque, 0);
+            if(jaNoCarrinho + totalAbater > Number(prod.estoque || 0) + 0.000001) { alert('Estoque insuficiente!'); return; }
+            const ex = carrinho.find(i => i.produtoIndice === indice && i.nome === nomeExibicao);
             if(ex) { ex.qtd += qtdVenda; ex.abatimentoEstoque += totalAbater; }
-            else carrinho.push({ produtoId: prod.id, nome: nomeExibicao, precoUnitario: precoUnit, qtd: qtdVenda, abatimentoEstoque: totalAbater, tipoVenda: 'unidade' });
+            else carrinho.push({ produtoId: prod.id, produtoIndice: indice, nome: nomeExibicao, precoUnitario: precoUnit, qtd: qtdVenda, abatimentoEstoque: totalAbater, tipoVenda: 'unidade' });
             renderizarCarrinho();
         }
 
@@ -4773,7 +4778,10 @@ Por favor, confirmar disponibilidade e prazo de entrega. Obrigado!`;
         function confirmarVendaGranel() {
             const kg = parseFloat(document.getElementById('granel-kg').value) || 0;
             if(kg <= 0) return;
-            carrinho.push({ produtoId: produtoGranelAtual.id, nome: `${produtoGranelAtual.nome} (${kg.toFixed(3)} kg)`, precoUnitario: produtoGranelAtual._precoAtivoKg, qtd: kg, abatimentoEstoque: kg, tipoVenda: 'granel' });
+            const indice = db.produtos.indexOf(produtoGranelAtual);
+            const reservado = carrinho.filter(i => i.produtoIndice === indice).reduce((t,i)=>t+Number(i.abatimentoEstoque||0),0);
+            if (kg + reservado > Number(produtoGranelAtual.estoque||0) + 0.000001) { alert('Estoque insuficiente para esta quantidade.'); return; }
+            carrinho.push({ produtoId: produtoGranelAtual.id, produtoIndice: indice, nome: `${produtoGranelAtual.nome} (${kg.toFixed(3)} kg)`, precoUnitario: produtoGranelAtual._precoAtivoKg, qtd: kg, abatimentoEstoque: kg, tipoVenda: 'granel' });
             fecharModalGranel();
             renderizarCarrinho();
         }
@@ -4925,7 +4933,7 @@ Por favor, confirmar disponibilidade e prazo de entrega. Obrigado!`;
             const dataLocalISO = agoraISO();
 
             carrinho.forEach(item => {
-                const prod = db.produtos.find(p => p.id === item.produtoId);
+                const prod = Number.isInteger(item.produtoIndice) ? db.produtos[item.produtoIndice] : db.produtos.find(p => p.id === item.produtoId);
                 if(prod) {
                     prod.estoque = Math.max(0, Number((prod.estoque - item.abatimentoEstoque).toFixed(3)));
                     db.movimentos.unshift({ id: Date.now() + Math.random(), data: dataLocalISO, produtoId: prod.id, produtoNome: item.nome, tipo: 'saida_venda', quantidade: item.abatimentoEstoque, observacao: 'Venda PDV' });
