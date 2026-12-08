@@ -217,7 +217,7 @@
                         <button id="btn-pdv-gasto-dia" onclick="abrirModalGastoPDV()" class="hidden bg-amber-500 hover:bg-amber-600 text-rose-950 font-bold px-4 py-2 rounded-xl text-xs shadow-sm transition flex items-center gap-1.5">
                             <i class="fa-solid fa-receipt"></i> Lançar Gasto do Dia
                         </button>
-                        <button id="btn-pdv-fechar-caixa" onclick="irParaFechamentoCaixa()" class="hidden bg-slate-800 hover:bg-slate-900 text-white font-bold px-4 py-2 rounded-xl text-xs shadow-sm transition flex items-center gap-1.5">
+                        <button id="btn-pdv-fechar-caixa" onclick="fecharCaixaPituManual()" class="hidden bg-slate-800 hover:bg-slate-900 text-white font-bold px-4 py-2 rounded-xl text-xs shadow-sm transition flex items-center gap-1.5">
                             <i class="fa-solid fa-lock"></i> Fechar Caixa do Dia
                         </button>
                     </div>
@@ -665,9 +665,6 @@
                         </table>
                     </div>
                 </div>
-            </section>
-
-                </div>
                 <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
                     <div class="p-4 border-b border-slate-100 flex flex-wrap justify-between items-center gap-3">
                         <div><h3 class="font-bold text-slate-800">Histórico de Pedidos</h3><p class="text-xs text-slate-500">Pedidos finalizados e sincronizados na nuvem.</p></div>
@@ -726,6 +723,8 @@
 
                 <!-- Sub-abas internas da Aba Financeiro -->
                 <div class="flex flex-wrap gap-2">
+                    <button onclick="mudarSubAbaFinanceiro('vendas')" id="subtab-fin-vendas" class="subtab-fin-btn px-4 py-2.5 rounded-xl font-bold text-xs bg-white text-slate-700 border border-slate-200">Vendas</button>
+                    <button onclick="mudarSubAbaFinanceiro('caixas')" id="subtab-fin-caixas" class="subtab-fin-btn px-4 py-2.5 rounded-xl font-bold text-xs bg-white text-slate-700 border border-slate-200">Fechamentos de caixa</button>
                     <button onclick="mudarSubAbaFinanceiro('extrato')" id="subtab-fin-extrato" class="subtab-fin-btn px-4 py-2.5 rounded-xl font-black text-xs bg-rose-800 text-amber-200 shadow-sm transition flex items-center gap-1.5">
                         <i class="fa-solid fa-receipt"></i> Extrato & Gastos do Dia
                     </button>
@@ -740,6 +739,16 @@
                     </button>
                 </div>
 
+                <div id="subconteudo-fin-vendas" class="subconteudo-fin hidden bg-white p-5 rounded-2xl border border-slate-200 space-y-3">
+                    <h3 class="font-black text-rose-900">Vendas registradas</h3>
+                    <label class="text-sm font-semibold">Data <input type="date" id="pitu-data-vendas-fin" onchange="renderizarVendasFinanceiroPitu()" class="ml-2 rounded-lg border border-slate-300 p-2"></label>
+                    <div id="pitu-lista-vendas-fin" class="space-y-2"></div>
+                </div>
+                <div id="subconteudo-fin-caixas" class="subconteudo-fin hidden bg-white p-5 rounded-2xl border border-slate-200 space-y-3">
+                    <h3 class="font-black text-rose-900">Histórico de fechamentos de caixa</h3>
+                    <p class="text-xs text-slate-500">Resumo dos últimos 30 fechamentos desta unidade. As vendas detalhadas continuam no PDV e nos relatórios.</p>
+                    <div id="pitu-historico-caixa" class="space-y-2"></div>
+                </div>
                 <!-- SUB-ABA 1: EXTRATO & GASTOS -->
                 <div id="subconteudo-fin-extrato" class="subconteudo-fin space-y-6">
                     <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
@@ -4592,7 +4601,7 @@ Por favor, confirmar disponibilidade e prazo de entrega. Obrigado!`;
             }
         }
 
-        function getSessaoDia(dataStr) { return db.sessoesCaixa.find(s => s.data === dataStr); }
+        function getSessaoDia(dataStr) { return [...(db.sessoesCaixa || [])].reverse().find(s => s.data === dataStr); }
 
         function atualizarInterfaceStatusCaixa() {
             const hoje = getHojeISO();
@@ -4639,15 +4648,57 @@ Por favor, confirmar disponibilidade e prazo de entrega. Obrigado!`;
             const obs = document.getElementById('input-obs-abertura').value;
             const horaAtual = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
             let sessao = getSessaoDia(hoje);
-            if (sessao) {
-                sessao.status = 'aberto'; sessao.trocoInicial = troco; sessao.obsAbertura = obs;
-            } else {
-                db.sessoesCaixa.push({ data: hoje, status: 'aberto', trocoInicial: troco, obsAbertura: obs, horaAbertura: horaAtual });
-            }
+            if (!Number.isFinite(troco) || troco < 0) { alert('Informe um troco inicial válido.'); return; }
+            if (sessao && sessao.status === 'aberto') { alert('Já existe um caixa aberto.'); return; }
+            db.sessoesCaixa.push({ id: 'cx-' + Date.now() + '-' + Math.random().toString(36).slice(2,7), data: hoje, status: 'aberto', trocoInicial: troco, obsAbertura: obs, horaAbertura: horaAtual, aberturaISO: agoraISO() });
             salvarDadosStorage();
             fecharModalAbrirCaixa();
             atualizarInterfaceStatusCaixa();
             renderizarResumoVendasPDV();
+        }
+        function fecharCaixaPituManual() { fecharCaixaPitu('manual'); }
+        function fecharCaixaPitu(tipo) {
+            const sessao = getSessaoDia(getHojeISO());
+            if (!sessao || sessao.status !== 'aberto') return;
+            if (tipo === 'manual' && !confirm('Fechar o caixa atual? Um novo caixa poderá ser aberto para novas vendas.')) return;
+            const fim = agoraISO();
+            const inicio = sessao.aberturaISO || (sessao.data + 'T00:00:00-03:00');
+            const vendas = (db.vendas || []).filter(v => sessao.id ? (v.caixaId === sessao.id || (!v.caixaId && v.data >= inicio && v.data <= fim)) : (v.data >= inicio && v.data <= fim));
+            const porForma = { Dinheiro: 0, Pix: 0, 'Débito': 0, 'Crédito': 0 };
+            vendas.forEach(v => { const p = v.pagamento; if (Object.prototype.hasOwnProperty.call(porForma,p)) porForma[p] += Number(v.total || 0); });
+            const registro = { id: sessao.id || ('cx-legado-' + Date.now()), data: sessao.data, abertura: inicio, fechamento: fim, tipo, trocoInicial: Number(sessao.trocoInicial || 0), qtdVendas: vendas.length, totalVendas: vendas.reduce((a,v)=>a+Number(v.total||0),0), porForma, vendasIds: vendas.map(v=>v.id) };
+            if (!(db.caixasFechados || []).some(c => c.id === registro.id)) db.caixasFechados.push(registro);
+            sessao.status = 'fechado'; sessao.fechamentoISO = fim; sessao.tipoFechamento = tipo;
+            salvarDadosStorage(); atualizarInterfaceStatusCaixa(); renderizarResumoVendasPDV(); renderizarControleCaixaPitu();
+            if (tipo === 'manual') alert('Caixa fechado e registrado no histórico.');
+        }
+        function renderizarVendasFinanceiroPitu() {
+            const alvo = document.getElementById('pitu-lista-vendas-fin');
+            const campo = document.getElementById('pitu-data-vendas-fin');
+            if (!alvo || !campo || typeof db === 'undefined') return;
+            if (!campo.value) campo.value = getHojeISO();
+            alvo.textContent = '';
+            const vendas = (db.vendas || []).filter(v => (v.data || '').startsWith(campo.value));
+            const total = vendas.reduce((s,v)=>s+Number(v.total||0),0);
+            const resumo = document.createElement('p'); resumo.className = 'font-bold text-rose-900';
+            resumo.textContent = vendas.length + ' venda(s) • Total: R$ ' + total.toFixed(2); alvo.appendChild(resumo);
+            vendas.forEach(v => {
+                const linha = document.createElement('div'); linha.className = 'border border-slate-200 rounded-xl p-3 text-sm bg-slate-50';
+                linha.textContent = formatarDataHoraSP(v.data) + ' • ' + (v.pagamento || 'Não informado') + ' • R$ ' + Number(v.total||0).toFixed(2) + ' • ' + (v.itens||[]).map(i=>i.nome).join(', ');
+                alvo.appendChild(linha);
+            });
+        }
+        function renderizarControleCaixaPitu() {
+            const alvo = document.getElementById('pitu-historico-caixa'); if (!alvo || typeof db === 'undefined') return;
+            const registros = [...(db.caixasFechados || [])].reverse().slice(0,30);
+            alvo.textContent = '';
+            if (!registros.length) { alvo.textContent = 'Nenhum fechamento registrado nesta unidade.'; return; }
+            registros.forEach(r => {
+                const linha = document.createElement('div'); linha.className = 'p-3 rounded-xl border border-slate-200 bg-slate-50 text-sm';
+                const formas = r.porForma ? Object.entries(r.porForma).map(([k,v])=>k+': R$ '+Number(v).toFixed(2)).join(' | ') : 'Fechamento antigo';
+                linha.textContent = (r.data || '') + ' • ' + (r.tipo || 'manual') + ' • ' + (r.qtdVendas ?? '-') + ' vendas • R$ ' + Number(r.totalVendas ?? r.totalBrutoVendas ?? 0).toFixed(2) + ' • ' + formas;
+                alvo.appendChild(linha);
+            });
         }
         function irParaFechamentoCaixa() { (document.getElementById('data-fechamento-input') || {}).value = getHojeISO(); mudarAba('caixa'); }
 
@@ -4918,6 +4969,7 @@ Por favor, confirmar disponibilidade e prazo de entrega. Obrigado!`;
 
             db.vendas.unshift({
                 id: Date.now(),
+                caixaId: (getSessaoDia(getHojeISO()) || {}).id || null,
                 data: dataLocalISO,
                 itens: [...carrinho],
                 subtotal,
@@ -5902,6 +5954,8 @@ Por favor, confirmar disponibilidade e prazo de entrega. Obrigado!`;
             const activeBtn = document.getElementById('subtab-fin-' + subId);
             if (target) target.classList.remove('hidden');
             if (activeBtn) activeBtn.className = "subtab-fin-btn px-4 py-2.5 rounded-xl font-black text-xs bg-rose-800 text-amber-200 shadow-sm transition flex items-center gap-1.5";
+            if (subId === 'caixas') renderizarControleCaixaPitu();
+            if (subId === 'vendas') renderizarVendasFinanceiroPitu();
             if (subId === 'relatorios') gerarRelatorioFinanceiroEmTela();
             if (subId === 'maquininha') carregarTaxasMaquininhaUI();
             if (subId === 'boletos') renderizarBoletosFinanceiro();
@@ -6554,6 +6608,7 @@ Por favor, confirmar disponibilidade e prazo de entrega. Obrigado!`;
           async function sairDoSistema(){await firebase.auth().signOut();}
           async function iniciarAuthPitu(){
             if(!firebase.apps.length) firebase.initializeApp(PITU_FIREBASE_CONFIG);
+            await firebase.auth().setPersistence(firebase.auth.Auth.Persistence.NONE);
             firebase.auth().onAuthStateChanged(async user=>{
               const publico=new URLSearchParams(location.search).get('agendar')==='1';
               if(publico){document.getElementById('tela-login').classList.add('hidden');await carregarDadosStorage();iniciarModoClienteAgenda(new URLSearchParams(location.search).get('unidade'));return;}
